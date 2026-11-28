@@ -20,4 +20,4 @@ async def health(
 
 @router.get("/version", response_model=VersionResponse, dependencies=[Depends(require_api_key)])
 async def version() -> VersionResponse:
-    return VersionResponse(name="browserrelay", version=__version__)
+    return VersionResponse(name="browser-relay", version=__version__)

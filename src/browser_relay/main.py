@@ -89,7 +89,7 @@ app = create_app()
 
 
 def cli() -> None:
-    parser = argparse.ArgumentParser(prog="browserrelay", description=__doc__)
+    parser = argparse.ArgumentParser(prog="browser-relay", description=__doc__)
     parser.add_argument("-c", "--config", help="path to config.toml")
     parser.add_argument("--host", help="override server.host")
     parser.add_argument("--port", type=int, help="override server.port")

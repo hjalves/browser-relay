@@ -1,6 +1,6 @@
 import httpx
 
-from browserrelay import __version__
+from browser_relay import __version__
 
 from .conftest import Relay, Upstreams
 
@@ -24,7 +24,7 @@ async def test_version_requires_api_key(relay: Relay) -> None:
 
     resp = await relay.client.get("/version")
     assert resp.status_code == 200
-    assert resp.json() == {"name": "browserrelay", "version": __version__}
+    assert resp.json() == {"name": "browser-relay", "version": __version__}
 
 
 async def test_session_endpoints_require_api_key(relay: Relay) -> None:

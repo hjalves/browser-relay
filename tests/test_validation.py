@@ -2,8 +2,8 @@
 
 import pytest
 
-from browserrelay.errors import ErrorCode, RelayError
-from browserrelay.requests.validation import (
+from browser_relay.errors import ErrorCode, RelayError
+from browser_relay.requests.validation import (
     ensure_destination_allowed,
     normalize_origin,
     redact_url,

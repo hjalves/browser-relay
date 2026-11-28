@@ -23,7 +23,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from browserrelay.config import (
+from browser_relay.config import (
     BrowserConfig,
     Config,
     DesktopConfig,
@@ -31,7 +31,7 @@ from browserrelay.config import (
     SessionsConfig,
     StorageConfig,
 )
-from browserrelay.main import create_app
+from browser_relay.main import create_app
 
 API_KEY = "test-api-key-0123456789"
 AUTH = {"Authorization": f"Bearer {API_KEY}"}
@@ -142,7 +142,7 @@ def upstreams() -> Upstreams:
 
 
 def _chromium() -> Path | None:
-    path = os.environ.get("BROWSERRELAY_TEST_CHROMIUM") or shutil.which("chromium")
+    path = os.environ.get("BROWSER_RELAY_TEST_CHROMIUM") or shutil.which("chromium")
     return Path(path) if path else None
 
 
@@ -158,7 +158,7 @@ def config(tmp_path: Path) -> Config:
             navigation_timeout=5_000,
         ),
         desktop=DesktopConfig(enabled=False),
-        storage=StorageConfig(database=tmp_path / "browserrelay.db"),
+        storage=StorageConfig(database=tmp_path / "browser-relay.db"),
         # The upstream test servers are plain HTTP on 127.0.0.1.
         security=SecurityConfig(
             api_key_file=None,

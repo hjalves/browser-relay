@@ -8,7 +8,7 @@ Wants=network-online.target browser-relay-xvnc.service
 
 [Service]
 Type=simple
-ExecStart=/opt/browser-relay/.venv/bin/browserrelay --config /etc/browser-relay/config.toml
+ExecStart=/opt/browser-relay/.venv/bin/browser-relay --config /etc/browser-relay/config.toml
 WorkingDirectory=/opt/browser-relay
 Environment=PYTHONUNBUFFERED=1
 Environment=HOME=/var/lib/browser-relay

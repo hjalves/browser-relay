@@ -13,8 +13,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 log = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = Path("/etc/browser-relay/config.toml")
-CONFIG_ENV = "BROWSERRELAY_CONFIG"
-API_KEY_ENV = "BROWSERRELAY_API_KEY"
+CONFIG_ENV = "BROWSER_RELAY_CONFIG"
+API_KEY_ENV = "BROWSER_RELAY_API_KEY"
 
 
 class ConfigError(Exception):
@@ -55,7 +55,7 @@ class DesktopConfig(_Section):
 
 
 class StorageConfig(_Section):
-    database: Path = Path("/var/lib/browser-relay/browserrelay.db")
+    database: Path = Path("/var/lib/browser-relay/browser-relay.db")
 
 
 class SecurityConfig(_Section):
@@ -88,7 +88,7 @@ class Config(_Section):
 
 
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
-    """Load configuration from ``path``, ``$BROWSERRELAY_CONFIG`` or the default location.
+    """Load configuration from ``path``, ``$BROWSER_RELAY_CONFIG`` or the default location.
 
     An explicitly requested file must exist. If no file is requested and the
     default file is missing, built-in defaults are used.
@@ -109,7 +109,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
 
 
 def load_api_key(config: Config) -> str:
-    """Return the API key from ``$BROWSERRELAY_API_KEY`` or the configured key file."""
+    """Return the API key from ``$BROWSER_RELAY_API_KEY`` or the configured key file."""
     key = os.environ.get(API_KEY_ENV, "").strip()
     if not key:
         key_file = config.security.api_key_file

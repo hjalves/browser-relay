@@ -1,4 +1,4 @@
-from browserrelay.config import Config
+from browser_relay.config import Config
 
 from .conftest import Relay, Upstreams, human_visit, run_relay
 

@@ -693,7 +693,7 @@ display = ":99"
 novnc_port = 6080
 
 [storage]
-database = "/var/lib/browser-relay/browserrelay.db"
+database = "/var/lib/browser-relay/browser-relay.db"
 
 [security]
 api_key_file = "/etc/browser-relay/api-key"
@@ -701,7 +701,7 @@ require_https = true
 max_response_size = 10485760
 ```
 
-A complete example with all options is in [`deploy/config.example.toml`](deploy/config.example.toml). The configuration file can also be selected with `--config` or `BROWSERRELAY_CONFIG`, and the API key can be supplied with `BROWSERRELAY_API_KEY` instead of a key file.
+A complete example with all options is in [`deploy/config.example.toml`](deploy/config.example.toml). The configuration file can also be selected with `--config` or `BROWSER_RELAY_CONFIG`, and the API key can be supplied with `BROWSER_RELAY_API_KEY` instead of a key file.
 
 ### Configuration sections
 
@@ -783,7 +783,7 @@ Directory layout of a deployment:
 ├── browser-profiles/
 │   ├── rede-expressos/
 │   └── another-service/
-└── browserrelay.db
+└── browser-relay.db
 
 /etc/browser-relay/
 ├── config.toml
@@ -955,7 +955,7 @@ browser-relay/
 ├── .gitignore
 │
 ├── src/
-│   └── browserrelay/
+│   └── browser_relay/
 │       ├── __init__.py
 │       ├── main.py
 │       ├── config.py
@@ -1053,7 +1053,7 @@ profile_dir = "./data/browser-profiles"
 enabled = false
 
 [storage]
-database = "./data/browserrelay.db"
+database = "./data/browser-relay.db"
 
 [security]
 api_key_file = "./data/api-key"
@@ -1061,13 +1061,13 @@ api_key_file = "./data/api-key"
 
 ```bash
 mkdir -p data && python -c "import secrets; print(secrets.token_urlsafe(32))" > data/api-key
-browserrelay --config dev.toml
+browser-relay --config dev.toml
 ```
 
-Or run the development server with auto-reload (configuration is read from `BROWSERRELAY_CONFIG`):
+Or run the development server with auto-reload (configuration is read from `BROWSER_RELAY_CONFIG`):
 
 ```bash
-BROWSERRELAY_CONFIG=dev.toml uvicorn browserrelay.main:app \
+BROWSER_RELAY_CONFIG=dev.toml uvicorn browser_relay.main:app \
     --host 127.0.0.1 \
     --port 8080 \
     --reload
@@ -1085,7 +1085,7 @@ http://127.0.0.1:8080/docs
 pytest
 ```
 
-The tests launch real headless Chromium against local HTTP servers. Set `BROWSERRELAY_TEST_CHROMIUM` to choose the Chromium binary (a `chromium` on `PATH` is used if present, otherwise Playwright's).
+The tests launch real headless Chromium against local HTTP servers. Set `BROWSER_RELAY_TEST_CHROMIUM` to choose the Chromium binary (a `chromium` on `PATH` is used if present, otherwise Playwright's).
 
 The test suite should cover:
 

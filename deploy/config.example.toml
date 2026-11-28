@@ -22,11 +22,11 @@ display = ":99"                       # must match browser-relay-xvnc.service
 novnc_port = 6080
 
 [storage]
-database = "/var/lib/browser-relay/browserrelay.db"
+database = "/var/lib/browser-relay/browser-relay.db"
 
 [security]
 # /etc/browser-relay/api-key, handed over by systemd (LoadCredential= in browser-relay.service).
-# Outside systemd, point this at the key file or set BROWSERRELAY_API_KEY.
+# Outside systemd, point this at the key file or set BROWSER_RELAY_API_KEY.
 api_key_file = "/run/credentials/browser-relay.service/api-key"
 require_https = true
 allow_private_networks = false

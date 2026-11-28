@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from browserrelay.storage.repositories import RequestLogRepository
+from browser_relay.storage.repositories import RequestLogRepository
 
 from .conftest import Relay, Upstreams
 
