@@ -1,0 +1,1115 @@
+# BrowserRelay
+
+**A human-assisted authenticated browser session service for automated HTTP requests.**
+
+BrowserRelay provides a bridge between human-authenticated browser sessions and automated applications. It allows users to complete authentication challenges manually in a real browser, maintain persistent browser sessions, and execute HTTP requests through those authenticated sessions using a generic REST API.
+
+The goal is to make authenticated browser access reusable, manageable and independent of individual applications or websites.
+
+> **Project status:** Initial architecture and development planning. The API and implementation details described below are proposed specifications and may change during development.
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Motivation](#motivation)
+- [Key Features](#key-features)
+- [Design Principles](#design-principles)
+- [Architecture](#architecture)
+- [Technology Stack](#technology-stack)
+- [How It Works](#how-it-works)
+- [Session Management](#session-management)
+- [HTTP Request Execution](#http-request-execution)
+- [REST API](#rest-api)
+- [Configuration](#configuration)
+- [Data Storage](#data-storage)
+- [Security](#security)
+- [Deployment](#deployment)
+- [Project Structure](#project-structure)
+- [Development](#development)
+- [Roadmap](#roadmap)
+- [Limitations](#limitations)
+- [Contributing](#contributing)
+- [License](#license)
+
+---
+
+## Overview
+
+BrowserRelay is a self-hosted service that manages persistent browser sessions and makes them available to external applications through an HTTP API.
+
+Some websites require users to complete additional verification before granting access to their resources. These mechanisms can include:
+
+- CAPTCHA challenges.
+- Cloudflare browser verification.
+- Multi-factor authentication.
+- Interactive login workflows.
+- Other human-assisted authentication procedures.
+
+Automating these interactions is often unreliable or undesirable.
+
+BrowserRelay takes a different approach: authentication remains a human responsibility, while subsequent HTTP requests can be automated using the authenticated browser session.
+
+The service runs a persistent Chromium instance controlled through Playwright. Users can access the browser remotely, complete authentication manually and allow external applications to use the established session.
+
+BrowserRelay is not a CAPTCHA solver, scraper or traditional HTTP proxy. It is an authenticated browser session service.
+
+## Motivation
+
+Consider an application that needs to retrieve information from a website whose API is protected by Cloudflare.
+
+A direct HTTP request might fail because the application does not have the necessary browser session or authentication state.
+
+A typical workaround involves manually extracting cookies and copying them into an HTTP client. This approach has several disadvantages:
+
+- Session credentials must be handled manually.
+- Cookies may expire or become invalid.
+- CSRF tokens may need to be refreshed.
+- Browser-specific security checks may prevent requests.
+- Authentication state becomes difficult to manage across applications.
+
+BrowserRelay centralizes these responsibilities.
+
+Instead of every application implementing its own authentication workflow, applications communicate with BrowserRelay and request that it execute HTTP requests using an existing authenticated browser session.
+
+## Key Features
+
+### Human-assisted authentication
+
+- Real Chromium browser controlled through Playwright.
+- Remote browser access through noVNC.
+- Manual completion of CAPTCHA and other verification challenges.
+- Support for interactive login and authentication workflows.
+
+### Persistent browser sessions
+
+- Persistent Chromium browser contexts.
+- Independent browser profiles for different websites.
+- Retention of cookies and browser-managed storage.
+- Session lifecycle management.
+- Recovery after service restarts.
+
+### Generic HTTP request execution
+
+- Support for common HTTP methods.
+- GET, POST, PUT, PATCH and DELETE.
+- JSON request bodies.
+- Raw request bodies.
+- Custom HTTP headers, subject to security restrictions.
+- Configurable request timeouts.
+- Structured HTTP responses.
+
+### REST API
+
+- Create and manage sessions.
+- Inspect session status.
+- Trigger authentication workflows.
+- Execute HTTP requests.
+- Monitor service health.
+
+### Self-hosted
+
+- Designed for Linux servers.
+- Single-instance deployment.
+- systemd integration.
+- SQLite metadata storage.
+- Private network access through Tailscale or similar solutions.
+
+---
+
+## Design Principles
+
+BrowserRelay follows several architectural principles.
+
+### 1. Human authentication, automated execution
+
+Humans handle interactive authentication challenges. BrowserRelay maintains the resulting browser session and makes it available to authorized applications.
+
+### 2. Website independence
+
+The core service should not depend on any particular website.
+
+BrowserRelay should not contain application-specific assumptions about Cloudflare, Rede Expressos or other services.
+
+Website-specific authentication and request requirements should remain outside the generic request execution layer.
+
+### 3. Persistent sessions
+
+Browser contexts should remain alive between requests and preserve their browser-managed state.
+
+Restarting BrowserRelay should not automatically require users to authenticate again, provided the website's session remains valid.
+
+### 4. Generic HTTP interface
+
+Applications should not need to understand Playwright or browser automation.
+
+They should interact with BrowserRelay through a simple HTTP API.
+
+### 5. Explicit security boundaries
+
+BrowserRelay provides access to authenticated sessions, which makes it a security-sensitive service.
+
+API access, browser access, session isolation and permitted request destinations must be controlled independently.
+
+---
+
+## Architecture
+
+BrowserRelay consists of four main layers:
+
+1. Remote authentication interface.
+2. Browser management.
+3. Session and request management.
+4. REST API.
+
+### High-level architecture
+
+```text
+                   Human Operator
+                         |
+                         |
+                    Tailscale
+                         |
+                         v
+                  +-------------+
+                  |   noVNC     |
+                  | Remote GUI  |
+                  +-------------+
+                         |
+                         v
+                  +-------------+
+                  |   Xvfb      |
+                  | Virtual     |
+                  | Display     |
+                  +-------------+
+                         |
+                         v
+                  +-------------+
+                  |  Chromium   |
+                  |             |
+                  | Playwright  |
+                  +-------------+
+                         |
+             +-----------+-----------+
+             |                       |
+             v                       v
+      +-------------+         +-------------+
+      | Browser     |         | Browser     |
+      | Context A   |         | Context B   |
+      +-------------+         +-------------+
+             |                       |
+             +-----------+-----------+
+                         |
+                         v
+                +----------------+
+                | BrowserRelay   |
+                | Core           |
+                +----------------+
+                         |
+          +--------------+--------------+
+          |              |              |
+          v              v              v
+     +---------+    +---------+    +---------+
+     | Session |    | Request |    | SQLite  |
+     | Manager |    | Executor|    | Storage |
+     +---------+    +---------+    +---------+
+                         |
+                         v
+                  +-------------+
+                  | FastAPI     |
+                  | REST API    |
+                  +-------------+
+                         |
+                         v
+                External Applications
+                /         |          \
+              curl      Python     Fetchers
+```
+
+### Browser Manager
+
+Responsible for managing the Chromium process and its browser contexts.
+
+Responsibilities:
+
+- Launch and initialize Chromium.
+- Create persistent browser contexts.
+- Manage browser pages.
+- Maintain browser lifecycle.
+- Detect browser crashes.
+- Restore browser profiles after restarts.
+
+### Session Manager
+
+Responsible for managing authenticated sessions.
+
+Responsibilities:
+
+- Create and register sessions.
+- Associate sessions with browser contexts.
+- Track session states.
+- Perform health checks.
+- Detect authentication failures.
+- Request human re-authentication when necessary.
+
+### Request Executor
+
+Responsible for executing HTTP requests through authenticated browser contexts.
+
+Responsibilities:
+
+- Validate incoming requests.
+- Verify permitted request destinations.
+- Execute requests using the browser environment.
+- Handle request timeouts.
+- Serialize responses.
+- Report execution errors.
+
+### API Server
+
+Responsible for exposing BrowserRelay functionality to external applications.
+
+The API should remain independent of browser implementation details.
+
+External applications should not need direct access to Playwright or Chromium.
+
+### Storage
+
+SQLite stores application metadata, session configuration and request execution information.
+
+Browser authentication state is stored separately in persistent Chromium profiles.
+
+---
+
+## Technology Stack
+
+| Component | Technology | Purpose |
+|---|---|---|
+| Language | Python | Application implementation |
+| API framework | FastAPI | REST API |
+| Browser automation | Playwright | Browser management |
+| Browser engine | Chromium | Authenticated browsing |
+| Database | SQLite | Metadata persistence |
+| Validation | Pydantic | Request and configuration validation |
+| Remote display | Xvfb | Virtual display |
+| Remote desktop | x11vnc | VNC server |
+| Web interface | noVNC | Browser-based remote desktop |
+| Networking | Tailscale | Private access |
+| Process management | systemd | Service supervision |
+
+The initial implementation deliberately avoids distributed infrastructure.
+
+Redis, message brokers and multiple browser workers are not required for the first version.
+
+---
+
+## How It Works
+
+### 1. Session creation
+
+An application creates a session through the REST API.
+
+BrowserRelay initializes the corresponding browser profile and launches the browser context.
+
+Example:
+
+```json
+{
+  "id": "rede-expressos",
+  "origin": "https://rede-expressos.pt"
+}
+```
+
+### 2. Human authentication
+
+The user accesses the remote browser interface.
+
+The browser navigates to the configured website, where the user can:
+
+- Complete CAPTCHA challenges.
+- Log in.
+- Complete multi-factor authentication.
+- Accept consent dialogs.
+- Perform other required interactive actions.
+
+BrowserRelay does not attempt to solve or bypass these challenges.
+
+### 3. Authentication verification
+
+Once the user completes authentication, BrowserRelay checks the session.
+
+A session is considered ready when its configured health check succeeds.
+
+The existence of a clearance cookie alone is not sufficient to establish that authentication is valid.
+
+### 4. Automated request execution
+
+External applications submit HTTP requests to BrowserRelay.
+
+The request executor uses the corresponding authenticated browser context.
+
+Where appropriate, requests are executed through JavaScript `fetch()` inside an authenticated page.
+
+This allows browser-managed cookies and browser networking policies to be applied.
+
+### 5. Session expiration
+
+If authentication expires, BrowserRelay marks the session as requiring human intervention.
+
+Requests are rejected until the session becomes ready again.
+
+The user can reconnect to the remote browser, complete verification and resume automated execution.
+
+---
+
+## Session Management
+
+Every browser session has an independent identity and configuration.
+
+A session represents an authenticated browser context associated with a configured website origin.
+
+### Session states
+
+| State | Description |
+|---|---|
+| `STOPPED` | No browser context is running. |
+| `STARTING` | Browser context is being initialized. |
+| `AUTH_REQUIRED` | Human authentication is required. |
+| `READY` | Session health check succeeded. |
+| `DEGRADED` | Browser is available, but the health check is failing. |
+| `ERROR` | An unexpected error occurred. |
+
+### Session lifecycle
+
+```text
+STOPPED
+   |
+   v
+STARTING
+   |
+   v
+AUTH_REQUIRED
+   |
+   v
+READY
+   |
+   +-----------> DEGRADED
+   |                 |
+   |                 v
+   |               READY
+   |
+   v
+AUTH_REQUIRED
+   |
+   v
+READY
+```
+
+Sessions can also transition to `ERROR` when browser initialization or recovery fails.
+
+### Session isolation
+
+Each session has its own persistent browser profile.
+
+For example:
+
+```text
+browser-profiles/
+├── rede-expressos/
+├── example-service/
+└── another-service/
+```
+
+This prevents authentication state from being shared accidentally between unrelated websites.
+
+### Persistence
+
+Persistent profiles retain browser-managed data, including:
+
+- Cookies.
+- Local storage.
+- IndexedDB.
+- Other supported browser storage.
+
+Application metadata is stored in SQLite.
+
+BrowserRelay does not guarantee that website sessions remain valid indefinitely. Expiration and re-authentication depend on the website.
+
+---
+
+## HTTP Request Execution
+
+The request executor provides a generic interface for applications to execute HTTP requests through an authenticated browser context.
+
+### Supported methods
+
+- GET
+- POST
+- PUT
+- PATCH
+- DELETE
+
+Additional methods may be supported later.
+
+### Request format
+
+```json
+{
+  "method": "POST",
+  "url": "https://example.com/api/data",
+  "headers": {
+    "content-type": "application/json"
+  },
+  "json": {
+    "example": true
+  },
+  "timeout": 30000
+}
+```
+
+The following request properties are proposed:
+
+| Property | Type | Description |
+|---|---|---|
+| `method` | string | HTTP method |
+| `url` | string | Absolute or permitted relative URL |
+| `headers` | object | Additional permitted headers |
+| `json` | object | JSON request body |
+| `body` | string | Optional raw request body |
+| `timeout` | integer | Request timeout in milliseconds |
+
+`json` and `body` are mutually exclusive.
+
+Browser-controlled headers such as `Cookie`, `Host`, `Origin` and `Sec-Fetch-*` cannot be overridden by clients.
+
+### Execution environment
+
+The initial implementation uses browser-context execution.
+
+Conceptually:
+
+```javascript
+const response = await fetch(url, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+        "content-type": "application/json"
+    },
+    body: JSON.stringify(payload)
+});
+
+return {
+    status: response.status,
+    headers: Object.fromEntries(response.headers),
+    body: await response.text()
+};
+```
+
+Browser execution is subject to normal browser security restrictions, including same-origin policy and CORS.
+
+BrowserRelay does not bypass those restrictions.
+
+### Response format
+
+Responses are returned as structured JSON:
+
+```json
+{
+  "execution_id": "req_123456",
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": "{\"results\": []}",
+  "duration_ms": 245
+}
+```
+
+The response body is represented as text to support JSON and non-JSON upstream responses.
+
+Large responses are subject to configured size limits.
+
+---
+
+## REST API
+
+The API uses versioned endpoints.
+
+Default base URL:
+
+```text
+http://127.0.0.1:8080/api/v1
+```
+
+### Health
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/health` | Service health |
+| GET | `/version` | Application version |
+
+### Sessions
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/sessions` | Create session |
+| GET | `/sessions` | List sessions |
+| GET | `/sessions/{id}` | Get session details |
+| POST | `/sessions/{id}/start` | Start browser |
+| POST | `/sessions/{id}/authenticate` | Open authentication page |
+| POST | `/sessions/{id}/check` | Check session health |
+| DELETE | `/sessions/{id}` | Stop session |
+
+### Requests
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/sessions/{id}/requests` | Execute HTTP request |
+
+All endpoints except explicitly configured health endpoints require API authentication.
+
+### Example: Create a session
+
+```bash
+curl -X POST \
+  http://127.0.0.1:8080/api/v1/sessions \
+  -H 'Authorization: Bearer YOUR_API_KEY' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "id": "rede-expressos",
+    "origin": "https://rede-expressos.pt"
+  }'
+```
+
+### Example: Inspect a session
+
+```bash
+curl \
+  http://127.0.0.1:8080/api/v1/sessions/rede-expressos \
+  -H 'Authorization: Bearer YOUR_API_KEY'
+```
+
+Possible response:
+
+```json
+{
+  "id": "rede-expressos",
+  "status": "ready",
+  "origin": "https://rede-expressos.pt",
+  "browser": "chromium",
+  "persistent": true,
+  "authenticated": true
+}
+```
+
+### Example: Execute a request
+
+```bash
+curl -X POST \
+  http://127.0.0.1:8080/api/v1/sessions/rede-expressos/requests \
+  -H 'Authorization: Bearer YOUR_API_KEY' \
+  -H 'Content-Type: application/json' \
+  -d @request.json
+```
+
+The response contains the upstream status, headers and response body.
+
+### Error handling
+
+BrowserRelay defines its own error codes:
+
+| Error | Description |
+|---|---|
+| `SESSION_NOT_FOUND` | Session does not exist |
+| `SESSION_NOT_READY` | Session is unavailable |
+| `AUTH_REQUIRED` | Human authentication required |
+| `REQUEST_TIMEOUT` | Request timed out |
+| `ORIGIN_NOT_ALLOWED` | Destination not permitted |
+| `BROWSER_ERROR` | Browser execution failed |
+| `UPSTREAM_ERROR` | Upstream request failed |
+
+Upstream HTTP errors should preserve their original status codes.
+
+For example, an upstream HTTP 403 should not automatically be interpreted as an expired session.
+
+---
+
+## Configuration
+
+BrowserRelay uses a TOML configuration file.
+
+Default location:
+
+```text
+/etc/browserrelay/config.toml
+```
+
+### Example configuration
+
+```toml
+[server]
+host = "127.0.0.1"
+port = 8080
+
+[browser]
+engine = "chromium"
+headless = false
+profile_dir = "/var/lib/browserrelay/browser-profiles"
+default_timeout = 30000
+
+[desktop]
+enabled = true
+display = ":99"
+novnc_port = 6080
+
+[storage]
+database = "/var/lib/browserrelay/browserrelay.db"
+
+[security]
+api_key_file = "/etc/browserrelay/api-key"
+require_https = true
+max_response_size = 10485760
+```
+
+### Configuration sections
+
+**Server**
+
+Controls the API listener and port.
+
+**Browser**
+
+Controls Chromium and persistent profile storage.
+
+**Desktop**
+
+Controls the remote authentication interface.
+
+**Storage**
+
+Defines the SQLite database location.
+
+**Security**
+
+Controls API authentication, transport security and response limits.
+
+The configuration may evolve as additional features are implemented.
+
+---
+
+## Data Storage
+
+BrowserRelay separates application metadata from browser authentication data.
+
+### SQLite
+
+The database stores session metadata and request execution information.
+
+Proposed `sessions` table:
+
+| Field | Type |
+|---|---|
+| `id` | TEXT |
+| `origin` | TEXT |
+| `status` | TEXT |
+| `profile_path` | TEXT |
+| `created_at` | DATETIME |
+| `updated_at` | DATETIME |
+| `last_authenticated_at` | DATETIME |
+| `last_health_check_at` | DATETIME |
+| `last_error` | TEXT |
+
+Proposed `request_logs` table:
+
+| Field | Type |
+|---|---|
+| `id` | INTEGER |
+| `session_id` | TEXT |
+| `method` | TEXT |
+| `url` | TEXT |
+| `status_code` | INTEGER |
+| `duration_ms` | INTEGER |
+| `created_at` | DATETIME |
+
+Sensitive request headers, cookies, CSRF tokens and request bodies must not be stored in ordinary execution logs.
+
+### Filesystem
+
+Proposed directory layout:
+
+```text
+/var/lib/browserrelay/
+├── browser-profiles/
+│   ├── rede-expressos/
+│   └── another-service/
+│
+└── browserrelay.db
+
+/etc/browserrelay/
+├── config.toml
+└── api-key
+
+/var/log/browserrelay/
+└── browserrelay.log
+```
+
+Browser profiles should be treated as sensitive authentication credentials.
+
+---
+
+## Security
+
+BrowserRelay provides access to authenticated browser sessions and must be deployed accordingly.
+
+### API authentication
+
+All management and request execution endpoints require API authentication.
+
+API credentials must be stored outside the source repository.
+
+### Network access
+
+The service should not be exposed directly to the public internet.
+
+Recommended deployment:
+
+- API accessible through localhost or a private network.
+- Remote browser accessible through Tailscale.
+- noVNC protected by authentication.
+- Chromium debugging interfaces never exposed externally.
+
+### Request restrictions
+
+The request executor must enforce:
+
+- Explicit origin allowlists.
+- HTTPS-only requests by default.
+- Redirect destination validation.
+- Restrictions against localhost and private-network destinations.
+- Request and response size limits.
+- Request timeouts.
+- Header validation.
+
+These controls help prevent BrowserRelay from becoming an unrestricted proxy or an SSRF vulnerability.
+
+### Browser isolation
+
+Each configured session should have an independent browser profile.
+
+Browser profiles must only be accessible to the BrowserRelay service account.
+
+### Logging
+
+Logs should contain operational information, such as:
+
+- Session identifier.
+- Request method.
+- Request destination.
+- Upstream status.
+- Execution duration.
+- Error details.
+
+Authentication credentials must never be logged.
+
+---
+
+## Deployment
+
+BrowserRelay is designed for a single-instance Linux deployment.
+
+The initial target environment is Ubuntu Server.
+
+### Process layout
+
+The service uses two independently managed systemd units.
+
+**browserrelay.service**
+
+Runs:
+
+- FastAPI.
+- BrowserRelay core.
+- Playwright.
+- Chromium.
+- Session manager.
+- Request executor.
+
+**browserrelay-desktop.service**
+
+Runs:
+
+- Xvfb.
+- x11vnc.
+- noVNC.
+- websockify.
+
+Both services share the same virtual display.
+
+The BrowserRelay process owns the Chromium lifecycle. The desktop service provides visual access without independently managing browser instances.
+
+### Why systemd?
+
+systemd provides:
+
+- Automatic startup.
+- Process supervision.
+- Restart policies.
+- Journal logging.
+- Service dependencies.
+- Dedicated service users.
+- Filesystem and process restrictions.
+
+Docker is not required for the initial deployment.
+
+### Remote access
+
+Tailscale is recommended for accessing the remote desktop and API privately.
+
+The remote desktop should have independent authentication and must not be exposed without access controls.
+
+---
+
+## Project Structure
+
+Proposed source layout:
+
+```text
+browserrelay/
+├── pyproject.toml
+├── README.md
+├── LICENSE
+├── .gitignore
+│
+├── src/
+│   └── browserrelay/
+│       ├── __init__.py
+│       ├── main.py
+│       ├── config.py
+│       │
+│       ├── api/
+│       │   ├── __init__.py
+│       │   ├── dependencies.py
+│       │   ├── schemas.py
+│       │   └── routes/
+│       │       ├── health.py
+│       │       ├── sessions.py
+│       │       └── requests.py
+│       │
+│       ├── browser/
+│       │   ├── manager.py
+│       │   ├── context.py
+│       │   └── page.py
+│       │
+│       ├── sessions/
+│       │   ├── manager.py
+│       │   ├── models.py
+│       │   └── states.py
+│       │
+│       ├── requests/
+│       │   ├── executor.py
+│       │   ├── validation.py
+│       │   └── models.py
+│       │
+│       └── storage/
+│           ├── database.py
+│           └── repositories.py
+│
+├── deploy/
+│   ├── browserrelay.service
+│   ├── browserrelay-desktop.service
+│   └── config.example.toml
+│
+└── tests/
+    ├── test_sessions.py
+    ├── test_requests.py
+    └── test_api.py
+```
+
+---
+
+## Development
+
+### Requirements
+
+- Python 3.14 or newer.
+- Linux.
+- Chromium dependencies.
+- Playwright.
+- FastAPI.
+- SQLite.
+- Xvfb and noVNC for remote browser access.
+
+### Development environment
+
+Create a virtual environment:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+```
+
+Install the project and development dependencies:
+
+```bash
+pip install -e ".[dev]"
+```
+
+Install Chromium:
+
+```bash
+playwright install chromium
+```
+
+Run the development server:
+
+```bash
+uvicorn browserrelay.main:app \
+    --host 127.0.0.1 \
+    --port 8080 \
+    --reload
+```
+
+API documentation should be available at:
+
+```text
+http://127.0.0.1:8080/docs
+```
+
+The exact installation and development commands will be finalized as the project implementation evolves.
+
+### Testing
+
+The test suite should cover:
+
+- Browser initialization.
+- Persistent profile handling.
+- Session creation and termination.
+- Session state transitions.
+- Authentication health checks.
+- HTTP request execution.
+- Request validation.
+- Origin restrictions.
+- Error handling.
+- API authentication.
+
+Tests should use controlled local test servers rather than depending on third-party websites or CAPTCHA challenges.
+
+---
+
+## Roadmap
+
+### Phase 1 — Browser Engine
+
+- [ ] Initialize Python project.
+- [ ] Configure Playwright.
+- [ ] Launch persistent Chromium contexts.
+- [ ] Configure Xvfb.
+- [ ] Configure x11vnc and noVNC.
+- [ ] Implement remote browser access.
+- [ ] Verify persistence across restarts.
+
+**Milestone:** A remotely accessible persistent browser.
+
+### Phase 2 — Session Management
+
+- [ ] Implement session manager.
+- [ ] Define session states.
+- [ ] Implement SQLite storage.
+- [ ] Implement session creation and termination.
+- [ ] Implement health checks.
+- [ ] Implement authentication-required detection.
+- [ ] Implement browser recovery.
+
+**Milestone:** Programmatically manageable authenticated sessions.
+
+### Phase 3 — Generic HTTP API
+
+- [ ] Implement FastAPI application.
+- [ ] Define request and response schemas.
+- [ ] Implement generic HTTP execution.
+- [ ] Support common HTTP methods.
+- [ ] Support JSON and raw request bodies.
+- [ ] Implement response serialization.
+- [ ] Implement request timeouts.
+- [ ] Implement concurrency controls.
+- [ ] Implement origin restrictions.
+- [ ] Implement API authentication.
+
+**Milestone:** External applications can execute permitted HTTP requests through authenticated browser sessions.
+
+### Phase 4 — Production Deployment
+
+- [ ] Implement systemd units.
+- [ ] Configure service users and permissions.
+- [ ] Implement structured logging.
+- [ ] Implement browser crash recovery.
+- [ ] Configure Tailscale access.
+- [ ] Secure the remote desktop.
+- [ ] Document installation and maintenance.
+
+**Milestone:** A self-hosted BrowserRelay deployment.
+
+### Future Improvements
+
+Potential features for later releases:
+
+- Web-based administration dashboard.
+- Session activity monitoring.
+- WebSocket notifications.
+- Request execution queues.
+- Configurable health-check strategies.
+- Multiple browser engines.
+- Browser context pooling.
+- Optional website-specific adapters.
+- Multiple API credentials with different permissions.
+- Request tracing and metrics.
+- Automated encrypted backups of session profiles.
+
+---
+
+## Limitations
+
+BrowserRelay does not guarantee that an authenticated session will remain valid indefinitely.
+
+Websites can:
+
+- Expire sessions.
+- Rotate authentication tokens.
+- Require additional verification.
+- Invalidate browser sessions.
+- Change their API implementations.
+- Restrict automated access through their terms or technical controls.
+
+BrowserRelay does not solve CAPTCHA challenges, bypass access controls or guarantee access to protected endpoints.
+
+Browser-based requests are subject to browser security policies, including CORS and same-origin restrictions.
+
+The service should only be used with websites and resources that the operator is authorized to access.
+
+---
+
+## Contributing
+
+Contributions are welcome.
+
+Before submitting changes:
+
+1. Keep the core implementation independent of individual websites.
+2. Preserve session isolation.
+3. Follow existing code conventions.
+4. Add tests for new functionality.
+5. Avoid introducing unnecessary infrastructure dependencies.
+6. Never include browser profiles, authentication cookies, API keys or other credentials in commits.
+
+Bug reports and feature requests should include sufficient information to reproduce the issue without exposing sensitive authentication data.
+
+---
+
+## License
+
+To be determined.
+
+---
+
+**BrowserRelay — Human authentication. Automated requests. Persistent sessions.**
