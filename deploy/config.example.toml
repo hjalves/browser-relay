@@ -10,7 +10,17 @@ headless = false                      # must be false for humans to authenticate
 profile_dir = "/var/lib/browser-relay/browser-profiles"
 # executable_path = "/usr/bin/chromium"  # use a system Chromium instead of Playwright's
 # Xvnc has no window manager, so --start-maximized has no effect there: size the window explicitly.
-args = ["--window-position=0,0", "--window-size=1600,1000"]
+# Playwright reports navigator.webdriver = true, which Cloudflare Turnstile and
+# similar bot checks reject: "Verify you are human" spins and then resets to the
+# checkbox with a new Ray ID. This flag makes it report false.
+# Chromium then shows an "unsupported command-line flag" infobar; it is cosmetic
+# and can be dismissed. BrowserRelay still does not solve challenges: any
+# challenge that is shown has to be completed by a human through noVNC.
+args = [
+    "--window-position=0,0",
+    "--window-size=1600,1000",
+    "--disable-blink-features=AutomationControlled",
+]
 sandbox = true                        # Chromium process sandbox (on Ubuntu, see browser-relay-chromium.apparmor)
 default_timeout = 30000               # ms, when a request does not specify one
 max_timeout = 120000                  # ms, upper bound for client timeouts

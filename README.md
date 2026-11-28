@@ -942,6 +942,26 @@ Tailscale is recommended for accessing the remote desktop and API privately.
 
 The remote desktop should have independent authentication and must not be exposed without access controls. VNC passwords are limited to 8 characters and noVNC is served over plain HTTP, so keep it on a private network.
 
+### Cloudflare, Turnstile and similar bot checks
+
+Playwright reports `navigator.webdriver = true`, which Cloudflare Turnstile and similar
+bot checks treat as automation. The symptom is a challenge that never passes: clicking
+"Verify you are human" shows "Verifying you are human. This may take a few seconds…"
+and then resets to the checkbox with a new Ray ID.
+
+Adding `--disable-blink-features=AutomationControlled` to `browser.args` makes
+`navigator.webdriver` report `false`, and Cloudflare then accepts the browser (it may
+grant clearance without showing a challenge at all). The example configuration in
+[`deploy/config.example.toml`](deploy/config.example.toml) includes this flag.
+
+Chromium displays an "unsupported command-line flag" infobar while the flag is set.
+It is cosmetic, can be dismissed, and reappears whenever the browser is launched.
+
+This only removes a false automation signal. BrowserRelay does not solve challenges:
+if one is shown, a human still has to complete it through the remote desktop. The
+health check should target a resource that only succeeds for an authenticated user;
+a public page such as `/` returns 200 whether or not the session is logged in.
+
 ---
 
 ## Project Structure
