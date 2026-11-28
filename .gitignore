@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Never commit authentication state or secrets
+browser-profiles/
+*.db
+*.db-wal
+*.db-shm
+api-key
+config.toml

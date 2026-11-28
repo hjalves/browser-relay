@@ -6,7 +6,7 @@ BrowserRelay provides a bridge between human-authenticated browser sessions and 
 
 The goal is to make authenticated browser access reusable, manageable and independent of individual applications or websites.
 
-> **Project status:** Initial architecture and development planning. The API and implementation details described below are proposed specifications and may change during development.
+> **Project status:** Early development (v0.1.0). Browser management, session management and the generic HTTP API are implemented; the API may still change. Deployment files are provided but have not yet been exercised on a production host.
 
 ---
 
@@ -559,7 +559,8 @@ http://127.0.0.1:8080/api/v1
 | POST | `/sessions/{id}/start` | Start browser |
 | POST | `/sessions/{id}/authenticate` | Open authentication page |
 | POST | `/sessions/{id}/check` | Check session health |
-| DELETE | `/sessions/{id}` | Stop session |
+| POST | `/sessions/{id}/stop` | Stop browser, keep session registered |
+| DELETE | `/sessions/{id}` | Stop and unregister session (`?purge_profile=true` also deletes the browser profile) |
 
 ### Requests
 
@@ -590,18 +591,37 @@ curl \
   -H 'Authorization: Bearer YOUR_API_KEY'
 ```
 
-Possible response:
+Possible response (abridged):
 
 ```json
 {
   "id": "rede-expressos",
   "status": "ready",
   "origin": "https://rede-expressos.pt",
+  "allowed_origins": [],
+  "start_path": "/",
+  "health_check": {"url": "/", "method": "GET", "expect_status": [200], "auth_required_status": [401, 403], "timeout": null},
   "browser": "chromium",
   "persistent": true,
-  "authenticated": true
+  "running": true,
+  "authenticated": true,
+  "last_error": null
 }
 ```
+
+### Session definition
+
+`POST /sessions` accepts:
+
+| Property | Description |
+|---|---|
+| `id` | Lowercase identifier (`[a-z0-9][a-z0-9._-]*`), also the profile directory name |
+| `origin` | Session origin, e.g. `https://example.com` |
+| `allowed_origins` | Additional origins requests may target. Requests to them are cross-origin and subject to CORS |
+| `start_path` | Page opened for authentication and used as the request execution page (default `/`) |
+| `health_check` | `url`, `method` (`GET`/`HEAD`), `expect_status`, `auth_required_status`, `timeout`. Defaults to `GET start_path` expecting 200 |
+
+The health check should target a resource that only succeeds for an authenticated user. A result in `expect_status` makes the session `ready`; one in `auth_required_status` (or the execution page being redirected to another origin) makes it `auth_required`; anything else makes it `degraded`.
 
 ### Example: Execute a request
 
@@ -627,7 +647,15 @@ BrowserRelay defines its own error codes:
 | `REQUEST_TIMEOUT` | Request timed out |
 | `ORIGIN_NOT_ALLOWED` | Destination not permitted |
 | `BROWSER_ERROR` | Browser execution failed |
-| `UPSTREAM_ERROR` | Upstream request failed |
+| `UPSTREAM_ERROR` | Upstream request failed (network error or blocked by CORS) |
+| `SESSION_EXISTS` | A session with this id already exists |
+| `INVALID_REQUEST` | Request validation failed |
+| `HEADER_NOT_ALLOWED` | A browser-controlled header was supplied |
+| `REQUEST_TOO_LARGE` | Request body exceeds `max_request_size` |
+| `RESPONSE_TOO_LARGE` | Response body exceeds `max_response_size` |
+| `UNAUTHORIZED` | Missing or invalid API key |
+
+Errors are returned as `{"error": {"code": "...", "message": "..."}}`.
 
 Upstream HTTP errors should preserve their original status codes.
 
@@ -672,6 +700,8 @@ require_https = true
 max_response_size = 10485760
 ```
 
+A complete example with all options is in [`deploy/config.example.toml`](deploy/config.example.toml). The configuration file can also be selected with `--config` or `BROWSERRELAY_CONFIG`, and the API key can be supplied with `BROWSERRELAY_API_KEY` instead of a key file.
+
 ### Configuration sections
 
 **Server**
@@ -692,7 +722,11 @@ Defines the SQLite database location.
 
 **Security**
 
-Controls API authentication, transport security and response limits.
+Controls API authentication, transport security, private-network restrictions and size limits.
+
+**Sessions**
+
+Controls restoring sessions on startup, the background health-check interval and per-session request concurrency.
 
 The configuration may evolve as additional features are implemented.
 
@@ -961,10 +995,35 @@ Install Chromium:
 playwright install chromium
 ```
 
-Run the development server:
+Alternatively, use a system Chromium by setting `browser.executable_path` (for example on platforms without Playwright browser builds).
+
+Create a development configuration and API key, for example:
+
+```toml
+# dev.toml
+[browser]
+headless = true
+profile_dir = "./data/browser-profiles"
+
+[desktop]
+enabled = false
+
+[storage]
+database = "./data/browserrelay.db"
+
+[security]
+api_key_file = "./data/api-key"
+```
 
 ```bash
-uvicorn browserrelay.main:app \
+mkdir -p data && python -c "import secrets; print(secrets.token_urlsafe(32))" > data/api-key
+browserrelay --config dev.toml
+```
+
+Or run the development server with auto-reload (configuration is read from `BROWSERRELAY_CONFIG`):
+
+```bash
+BROWSERRELAY_CONFIG=dev.toml uvicorn browserrelay.main:app \
     --host 127.0.0.1 \
     --port 8080 \
     --reload
@@ -976,9 +1035,13 @@ API documentation should be available at:
 http://127.0.0.1:8080/docs
 ```
 
-The exact installation and development commands will be finalized as the project implementation evolves.
-
 ### Testing
+
+```bash
+pytest
+```
+
+The tests launch real headless Chromium against local HTTP servers. Set `BROWSERRELAY_TEST_CHROMIUM` to choose the Chromium binary (a `chromium` on `PATH` is used if present, otherwise Playwright's).
 
 The test suite should cover:
 
@@ -1001,46 +1064,46 @@ Tests should use controlled local test servers rather than depending on third-pa
 
 ### Phase 1 — Browser Engine
 
-- [ ] Initialize Python project.
-- [ ] Configure Playwright.
-- [ ] Launch persistent Chromium contexts.
+- [x] Initialize Python project.
+- [x] Configure Playwright.
+- [x] Launch persistent Chromium contexts.
 - [ ] Configure Xvfb.
 - [ ] Configure x11vnc and noVNC.
 - [ ] Implement remote browser access.
-- [ ] Verify persistence across restarts.
+- [x] Verify persistence across restarts.
 
 **Milestone:** A remotely accessible persistent browser.
 
 ### Phase 2 — Session Management
 
-- [ ] Implement session manager.
-- [ ] Define session states.
-- [ ] Implement SQLite storage.
-- [ ] Implement session creation and termination.
-- [ ] Implement health checks.
-- [ ] Implement authentication-required detection.
-- [ ] Implement browser recovery.
+- [x] Implement session manager.
+- [x] Define session states.
+- [x] Implement SQLite storage.
+- [x] Implement session creation and termination.
+- [x] Implement health checks.
+- [x] Implement authentication-required detection.
+- [x] Implement browser recovery.
 
 **Milestone:** Programmatically manageable authenticated sessions.
 
 ### Phase 3 — Generic HTTP API
 
-- [ ] Implement FastAPI application.
-- [ ] Define request and response schemas.
-- [ ] Implement generic HTTP execution.
-- [ ] Support common HTTP methods.
-- [ ] Support JSON and raw request bodies.
-- [ ] Implement response serialization.
-- [ ] Implement request timeouts.
-- [ ] Implement concurrency controls.
-- [ ] Implement origin restrictions.
-- [ ] Implement API authentication.
+- [x] Implement FastAPI application.
+- [x] Define request and response schemas.
+- [x] Implement generic HTTP execution.
+- [x] Support common HTTP methods.
+- [x] Support JSON and raw request bodies.
+- [x] Implement response serialization.
+- [x] Implement request timeouts.
+- [x] Implement concurrency controls.
+- [x] Implement origin restrictions.
+- [x] Implement API authentication.
 
 **Milestone:** External applications can execute permitted HTTP requests through authenticated browser sessions.
 
 ### Phase 4 — Production Deployment
 
-- [ ] Implement systemd units.
+- [x] Implement systemd units.
 - [ ] Configure service users and permissions.
 - [ ] Implement structured logging.
 - [ ] Implement browser crash recovery.
@@ -1084,6 +1147,8 @@ Websites can:
 BrowserRelay does not solve CAPTCHA challenges, bypass access controls or guarantee access to protected endpoints.
 
 Browser-based requests are subject to browser security policies, including CORS and same-origin restrictions.
+
+Redirects are followed by the browser and their final destination is checked against the session's permitted origins afterwards. A redirect to a disallowed origin is reported as `ORIGIN_NOT_ALLOWED` and its response is discarded, but the redirected request has already been sent by then. Private-network checks resolve hostnames independently of Chromium and do not protect against DNS rebinding.
 
 The service should only be used with websites and resources that the operator is authorized to access.
 

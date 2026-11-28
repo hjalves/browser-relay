@@ -1,0 +1,23 @@
+from fastapi import APIRouter, Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials
+
+from ... import __version__
+from ..dependencies import bearer_scheme, check_api_key, require_api_key
+from ..schemas import HealthResponse, VersionResponse
+
+router = APIRouter(tags=["health"])
+
+
+@router.get("/health", response_model=HealthResponse)
+async def health(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> HealthResponse:
+    if not request.app.state.config.security.public_health:
+        check_api_key(request, credentials)
+    return HealthResponse(status="ok")
+
+
+@router.get("/version", response_model=VersionResponse, dependencies=[Depends(require_api_key)])
+async def version() -> VersionResponse:
+    return VersionResponse(name="browserrelay", version=__version__)
