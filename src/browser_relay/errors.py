@@ -7,6 +7,8 @@ from enum import StrEnum
 
 class ErrorCode(StrEnum):
     UNAUTHORIZED = "UNAUTHORIZED"
+    NOT_FOUND = "NOT_FOUND"
+    METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
     INVALID_REQUEST = "INVALID_REQUEST"
     HEADER_NOT_ALLOWED = "HEADER_NOT_ALLOWED"
     REQUEST_TOO_LARGE = "REQUEST_TOO_LARGE"
@@ -23,6 +25,8 @@ class ErrorCode(StrEnum):
 
 HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.UNAUTHORIZED: 401,
+    ErrorCode.NOT_FOUND: 404,
+    ErrorCode.METHOD_NOT_ALLOWED: 405,
     ErrorCode.INVALID_REQUEST: 422,
     ErrorCode.HEADER_NOT_ALLOWED: 400,
     ErrorCode.REQUEST_TOO_LARGE: 413,

@@ -543,6 +543,21 @@ Default base URL:
 http://127.0.0.1:8080/api/v1
 ```
 
+### Index
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/` (outside the `/api/v1` prefix) | Service index |
+| GET | `/api/v1` | Same index |
+
+Both return where to find the API, its documentation and the health check:
+
+```json
+{"name": "BrowserRelay", "api": "/api/v1", "docs": "/docs", "health": "/api/v1/health"}
+```
+
+Interactive API documentation is served at `/docs`, and the OpenAPI schema at `/openapi.json`.
+
 ### Health
 
 | Method | Endpoint | Description |
@@ -569,7 +584,7 @@ http://127.0.0.1:8080/api/v1
 |---|---|---|
 | POST | `/sessions/{id}/requests` | Execute HTTP request |
 
-All endpoints except explicitly configured health endpoints require API authentication.
+The index, `/version`, `/docs`, `/openapi.json` and (unless `security.public_health` is false) `/health` are public. They reveal no sessions or other state; the version is public because it is also part of the OpenAPI schema. All other endpoints require API authentication.
 
 ### Example: Create a session
 
@@ -655,6 +670,8 @@ BrowserRelay defines its own error codes:
 | `REQUEST_TOO_LARGE` | Request body exceeds `max_request_size` |
 | `RESPONSE_TOO_LARGE` | Response body exceeds `max_response_size` |
 | `UNAUTHORIZED` | Missing or invalid API key |
+| `NOT_FOUND` | Unknown path |
+| `METHOD_NOT_ALLOWED` | Path exists, but not for this HTTP method |
 
 Errors are returned as `{"error": {"code": "...", "message": "..."}}`.
 

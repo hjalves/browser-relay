@@ -49,6 +49,13 @@ class SessionResponse(BaseModel):
         )
 
 
+class IndexResponse(BaseModel):
+    name: str
+    api: str
+    docs: str
+    health: str
+
+
 class HealthResponse(BaseModel):
     status: str
 

@@ -11,20 +11,58 @@ async def test_health_is_public(relay: Relay) -> None:
     assert resp.json() == {"status": "ok"}
 
 
-async def test_version_requires_api_key(relay: Relay) -> None:
-    transport = httpx.ASGITransport(app=relay.app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://relay/api/v1") as anon:
-        resp = await anon.get("/version")
-        assert resp.status_code == 401
-        assert resp.json()["error"]["code"] == "UNAUTHORIZED"
-        assert resp.headers["www-authenticate"] == "Bearer"
+def _anonymous(relay: Relay) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=relay.app), base_url="http://relay")
 
-        resp = await anon.get("/version", headers={"Authorization": "Bearer wrong-key"})
-        assert resp.status_code == 401
 
-    resp = await relay.client.get("/version")
+INDEX = {
+    "name": "BrowserRelay",
+    "api": "/api/v1",
+    "docs": "/docs",
+    "health": "/api/v1/health",
+}
+
+
+async def test_index_is_public(relay: Relay) -> None:
+    async with _anonymous(relay) as anon:
+        for path in ("/", "/api/v1"):
+            resp = await anon.get(path)
+            assert resp.status_code == 200, path
+            assert resp.json() == INDEX
+        # The links work
+        assert (await anon.get(INDEX["health"])).status_code == 200
+        assert (await anon.get(INDEX["docs"])).status_code == 200
+        resp = await anon.get("/api/v1/", follow_redirects=True)
+        assert resp.json() == INDEX
+
+
+async def test_version_is_public(relay: Relay) -> None:
+    async with _anonymous(relay) as anon:
+        resp = await anon.get("/api/v1/version")
+        schema = (await anon.get("/openapi.json")).json()
     assert resp.status_code == 200
     assert resp.json() == {"name": "browser-relay", "version": __version__}
+    assert schema["info"]["version"] == __version__
+
+
+async def test_wrong_api_key(relay: Relay) -> None:
+    async with _anonymous(relay) as anon:
+        resp = await anon.get("/api/v1/sessions", headers={"Authorization": "Bearer wrong-key"})
+    assert resp.status_code == 401
+    assert resp.json()["error"]["code"] == "UNAUTHORIZED"
+    assert resp.headers["www-authenticate"] == "Bearer"
+
+
+async def test_framework_errors_use_error_format(relay: Relay) -> None:
+    async with _anonymous(relay) as anon:
+        resp = await anon.get("/nope")
+        assert resp.status_code == 404
+        assert resp.json() == {"error": {"code": "NOT_FOUND", "message": "Not Found"}}
+
+        resp = await anon.delete("/api/v1/health")
+        assert resp.status_code == 405
+        assert resp.json()["error"]["code"] == "METHOD_NOT_ALLOWED"
+        assert resp.headers["allow"] == "GET"
 
 
 async def test_session_endpoints_require_api_key(relay: Relay) -> None:
