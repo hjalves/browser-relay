@@ -9,6 +9,7 @@ import shutil
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from functools import partial
+from pathlib import Path
 
 from ..browser.context import SessionBrowser
 from ..browser.manager import BrowserManager
@@ -112,6 +113,14 @@ class SessionManager:
             updated_at=now,
         )
         await self._check_destination(record, resolve_url(record.health_check.url, origin))
+        if self._repo.get(request.id) is not None:
+            raise RelayError(ErrorCode.SESSION_EXISTS, f"session already exists: {request.id}")
+        if self._profile_exists(record.profile_path) and not request.reuse_profile:
+            raise RelayError(
+                ErrorCode.PROFILE_EXISTS,
+                f"a browser profile for {request.id!r} is left from a deleted session and may hold"
+                " its logins; set reuse_profile to use it, or pick another id",
+            )
         if not self._repo.insert(record):
             raise RelayError(ErrorCode.SESSION_EXISTS, f"session already exists: {request.id}")
         log.info("created session %s for %s", record.id, record.origin)
@@ -150,11 +159,16 @@ class SessionManager:
             log.info("stopped session %s", session_id)
             return self.get(session_id)
 
-    async def delete(self, session_id: str, *, purge_profile: bool = False) -> None:
+    @staticmethod
+    def _profile_exists(path: Path) -> bool:
+        return path.is_dir() and any(path.iterdir())
+
+    async def delete(self, session_id: str, *, keep_profile: bool = False) -> None:
+        """Stop and unregister a session and, unless kept, delete its browser profile."""
         record = await self.stop(session_id)
         self._repo.delete(session_id)
         self._runtimes.pop(session_id, None)
-        if purge_profile:
+        if not keep_profile:
             profile_root = self._config.browser.profile_dir.resolve()
             profile = record.profile_path.resolve()
             if profile.parent == profile_root:

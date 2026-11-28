@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
+
+from ...errors import ErrorCode, RelayError
 
 from ...sessions.manager import SessionManager
 from ...sessions.models import SessionCreate, SessionRecord
@@ -64,10 +66,22 @@ async def stop_session(
 @router.delete("/{session_id}", status_code=204)
 async def delete_session(
     session_id: str,
-    purge_profile: bool = False,
+    keep_profile: bool = False,
+    purge_profile: bool | None = Query(None, include_in_schema=False),
     manager: SessionManager = Depends(get_sessions),
 ) -> Response:
-    """Stop and unregister the session. The browser profile is kept unless purged."""
-    await manager.delete(session_id, purge_profile=purge_profile)
+    """Stop and unregister the session and delete its browser profile (its logins).
+
+    With keep_profile=true the profile stays on disk; a new session with the same id
+    can then take it over with reuse_profile.
+    """
+    if purge_profile is not None:
+        # Removed parameter: refuse rather than silently apply the new default.
+        raise RelayError(
+            ErrorCode.INVALID_REQUEST,
+            "purge_profile was removed: the profile is now deleted by default;"
+            " use keep_profile=true to keep it",
+        )
+    await manager.delete(session_id, keep_profile=keep_profile)
     return Response(status_code=204)
 

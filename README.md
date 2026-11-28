@@ -576,7 +576,7 @@ Interactive API documentation is served at `/docs`, and the OpenAPI schema at `/
 | POST | `/sessions/{id}/authenticate` | Open authentication page |
 | POST | `/sessions/{id}/check` | Check session health |
 | POST | `/sessions/{id}/stop` | Stop browser, keep session registered |
-| DELETE | `/sessions/{id}` | Stop and unregister session (`?purge_profile=true` also deletes the browser profile) |
+| DELETE | `/sessions/{id}` | Stop and unregister the session and delete its browser profile, i.e. its logins (`?keep_profile=true` keeps the profile) |
 
 ### Requests
 
@@ -635,6 +635,7 @@ Possible response (abridged):
 | `origin` | Session origin, e.g. `https://example.com` |
 | `allowed_origins` | Additional origins requests may target. Requests to them are cross-origin and subject to CORS |
 | `start_path` | Page opened for authentication and used as the request execution page (default `/`) |
+| `reuse_profile` | Take over the browser profile (and its logins) left by a session with the same id that was deleted with `keep_profile=true`. Without it, creating the session fails with `PROFILE_EXISTS` |
 | `health_check` | `url`, `method` (`GET`/`HEAD`), `expect_status`, `auth_required_status`, `timeout`. Defaults to `GET start_path` expecting 200 |
 
 The health check should target a resource that only succeeds for an authenticated user. A result in `expect_status` makes the session `ready`; one in `auth_required_status` (or the execution page being redirected to another origin) makes it `auth_required`; anything else makes it `degraded`.
@@ -665,6 +666,7 @@ BrowserRelay defines its own error codes:
 | `BROWSER_ERROR` | Browser execution failed |
 | `UPSTREAM_ERROR` | Upstream request failed (network error or blocked by CORS) |
 | `SESSION_EXISTS` | A session with this id already exists |
+| `PROFILE_EXISTS` | A browser profile for this id is left from a deleted session; set `reuse_profile` or use another id |
 | `INVALID_REQUEST` | Request validation failed |
 | `HEADER_NOT_ALLOWED` | A browser-controlled header was supplied |
 | `REQUEST_TOO_LARGE` | Request body exceeds `max_request_size` |

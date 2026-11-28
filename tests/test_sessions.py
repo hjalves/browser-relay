@@ -118,15 +118,55 @@ async def test_stop_and_delete(relay: Relay, upstreams: Upstreams, config: Confi
     resp = await relay.client.post("/sessions/site/check")
     assert resp.json()["error"]["code"] == "SESSION_NOT_READY"
 
+    # Deleting removes the session and, by default, its browser profile (= its logins)
     assert (await relay.client.delete("/sessions/site")).status_code == 204
     assert (await relay.client.get("/sessions/site")).status_code == 404
-    assert profile.is_dir()  # kept by default
-
-    await _create(relay, upstreams)
-    await relay.client.post("/sessions/site/start")
-    resp = await relay.client.delete("/sessions/site", params={"purge_profile": "true"})
-    assert resp.status_code == 204
     assert not profile.exists()
+
+
+async def test_keep_and_reuse_profile(relay: Relay, upstreams: Upstreams, config: Config) -> None:
+    await _create(relay, upstreams, **PROTECTED)
+    await relay.client.post("/sessions/site/start")
+    await human_visit(relay, "site", upstreams.main + "/login")
+    assert (await relay.client.post("/sessions/site/check")).json()["status"] == "ready"
+
+    resp = await relay.client.delete("/sessions/site", params={"keep_profile": "true"})
+    assert resp.status_code == 204
+    assert (config.browser.profile_dir / "site").is_dir()
+
+    # A new session with the same id does not silently inherit the old logins...
+    resp = await relay.client.post(
+        "/sessions", json={"id": "site", "origin": upstreams.main, **PROTECTED}
+    )
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "PROFILE_EXISTS"
+    assert (await relay.client.get("/sessions/site")).status_code == 404
+
+    # ...unless asked to
+    await _create(relay, upstreams, reuse_profile=True, **PROTECTED)
+    assert (await relay.client.post("/sessions/site/start")).json()["status"] == "ready"
+
+
+async def test_recreate_after_delete_needs_authentication(
+    relay: Relay, upstreams: Upstreams
+) -> None:
+    await _create(relay, upstreams, **PROTECTED)
+    await relay.client.post("/sessions/site/start")
+    await human_visit(relay, "site", upstreams.main + "/login")
+    assert (await relay.client.post("/sessions/site/check")).json()["status"] == "ready"
+
+    assert (await relay.client.delete("/sessions/site")).status_code == 204
+    await _create(relay, upstreams, **PROTECTED)
+    assert (await relay.client.post("/sessions/site/start")).json()["status"] == "auth_required"
+
+
+async def test_purge_profile_parameter_is_rejected(relay: Relay, upstreams: Upstreams) -> None:
+    await _create(relay, upstreams)
+    for value in ("true", "false"):
+        resp = await relay.client.delete("/sessions/site", params={"purge_profile": value})
+        assert resp.status_code == 422
+        assert "keep_profile" in resp.json()["error"]["message"]
+    assert (await relay.client.get("/sessions/site")).status_code == 200
 
 
 async def test_browser_crash_and_recovery(relay: Relay, upstreams: Upstreams) -> None:

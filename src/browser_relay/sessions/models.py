@@ -54,6 +54,10 @@ class SessionSettings(BaseModel):
 class SessionCreate(SessionSettings):
     id: str = Field(pattern=SESSION_ID_PATTERN)
     origin: str
+    reuse_profile: bool = Field(
+        False,
+        description="Use a browser profile left behind by a session deleted with keep_profile=true",
+    )
 
 
 class SessionRecord(BaseModel):
