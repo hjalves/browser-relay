@@ -152,6 +152,29 @@ Playwright reports `navigator.webdriver = true`, which Cloudflare Turnstile and 
 
 This only removes a false automation signal. If a challenge is shown, a human still completes it through noVNC.
 
+## Docker
+
+GitHub Actions builds an image for `linux/amd64` and `linux/arm64` on every push to `main` (`:latest`) and version tag (`:1.2.3`, `:1.2`), and publishes it to `ghcr.io/hjalves/browser-relay`. It contains BrowserRelay, Playwright's Chromium, `Xvnc` and noVNC: the API listens on port 8080 and noVNC on 6080, and all state is in the `/data` volume.
+
+```bash
+docker run -d --name browser-relay --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 -p 127.0.0.1:6080:6080 \
+  -e BROWSER_RELAY_API_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" \
+  -e VNC_PASSWORD=change-me \
+  -v browser-relay-data:/data \
+  ghcr.io/hjalves/browser-relay:latest
+```
+
+Then use the API at `http://127.0.0.1:8080/api/v1` and log in to sites at `http://127.0.0.1:6080/vnc.html`.
+
+- **API key:** `BROWSER_RELAY_API_KEY`, or a file at `/run/secrets/browser-relay-api-key` (a Docker or Compose secret).
+- **`VNC_PASSWORD`:** protects the remote desktop (at most 8 characters are used). Without it noVNC needs no password and the container logs a warning.
+- **Ports:** publish them on `127.0.0.1` or a private address (e.g. a Tailscale IP), never on a public interface.
+- **Configuration:** [`docker/config.toml`](docker/config.toml); mount your own file over `/etc/browser-relay/config.toml` to change it, for example to allow plain-HTTP or private-network origins.
+- **Stopping:** `docker stop` stops BrowserRelay first, so its sessions are restored on the next start.
+
+In the container Chromium runs **without its own sandbox** (`browser.sandbox = false`): it needs user namespaces, which Docker's default seccomp and AppArmor profiles deny. The container is the isolation instead: it runs as an unprivileged user (uid 1000) with Docker's default capability set. If you prefer Chromium's sandbox, run with a seccomp profile that allows user namespaces and set `sandbox = true` in a mounted configuration; or use the systemd deployment below, which keeps it.
+
 ## Deployment
 
 Written for Ubuntu Server 26.04 (x86_64), as three systemd units running as dynamic users:

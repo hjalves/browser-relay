@@ -1,0 +1,32 @@
+# BrowserRelay configuration inside the container. Mount your own file over
+# /etc/browser-relay/config.toml to change it (see deploy/config.example.toml for all options).
+
+[server]
+host = "0.0.0.0"
+port = 8080
+
+[browser]
+headless = false
+profile_dir = "/data/browser-profiles"
+# Chromium's own sandbox needs user namespaces, which Docker's default seccomp/AppArmor
+# profiles deny; see "Docker" in the README.
+sandbox = false
+# The display has no window manager: size the window to it. AutomationControlled: see the
+# README's Cloudflare section.
+args = [
+    "--window-position=0,0",
+    "--window-size=1600,1000",
+    "--disable-blink-features=AutomationControlled",
+]
+
+[desktop]
+enabled = true
+display = ":99"
+novnc_port = 6080
+
+[storage]
+database = "/data/browser-relay.db"
+
+[security]
+# BROWSER_RELAY_API_KEY takes precedence; otherwise this file (e.g. a Docker secret).
+api_key_file = "/run/secrets/browser-relay-api-key"

@@ -13,3 +13,4 @@ browser-profiles/
 *.db-shm
 api-key
 config.toml
+!docker/config.toml
