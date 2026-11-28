@@ -1,0 +1,33 @@
+# Virtual display for the headed Chromium: TigerVNC Xvnc is an X server and VNC server in one.
+# VNC listens on localhost only and requires the password in /etc/browser-relay/vnc.passwd
+# (create with: echo PASSWORD | tigervncpasswd -f > vnc.passwd). The X socket is abstract
+# (@/tmp/.X11-unix/X99), so browser-relay.service reaches it despite PrivateTmp.
+[Unit]
+Description=BrowserRelay login desktop: Xvnc display :99 (VNC on localhost:5900)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/Xvnc :99 -geometry 1600x1000 -depth 24 -nolisten tcp \
+    -rfbport 5900 -localhost -SecurityTypes VncAuth -PasswordFile %d/vnc-passwd \
+    -AlwaysShared -DisconnectClients=0
+LoadCredential=vnc-passwd:/etc/browser-relay/vnc.passwd
+Restart=on-failure
+RestartSec=5
+
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

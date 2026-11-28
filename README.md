@@ -179,9 +179,9 @@ BrowserRelay consists of four main layers:
                          |
                          v
                   +-------------+
-                  |   Xvfb      |
+                  |   Xvnc      |
                   | Virtual     |
-                  | Display     |
+                  | Display+VNC |
                   +-------------+
                          |
                          v
@@ -292,11 +292,12 @@ Browser authentication state is stored separately in persistent Chromium profile
 | Browser engine | Chromium | Authenticated browsing |
 | Database | SQLite | Metadata persistence |
 | Validation | Pydantic | Request and configuration validation |
-| Remote display | Xvfb | Virtual display |
-| Remote desktop | x11vnc | VNC server |
-| Web interface | noVNC | Browser-based remote desktop |
+| Remote display | TigerVNC (`Xvnc`) | Virtual display and VNC server in one |
+| Web interface | noVNC + websockify | Browser-based remote desktop |
 | Networking | Tailscale | Private access |
 | Process management | systemd | Service supervision |
+
+`Xvnc` replaces the Xvfb + x11vnc pair originally planned: it is one process instead of two, and on Ubuntu it needs far fewer packages (the `x11vnc`, `novnc` and `websockify` debs pull in tcl/tk, nodejs and numpy). noVNC is a set of static files and websockify a small Python package, both installed next to the application.
 
 The initial implementation deliberately avoids distributed infrastructure.
 
@@ -670,7 +671,7 @@ BrowserRelay uses a TOML configuration file.
 Default location:
 
 ```text
-/etc/browserrelay/config.toml
+/etc/browser-relay/config.toml
 ```
 
 ### Example configuration
@@ -683,7 +684,7 @@ port = 8080
 [browser]
 engine = "chromium"
 headless = false
-profile_dir = "/var/lib/browserrelay/browser-profiles"
+profile_dir = "/var/lib/browser-relay/browser-profiles"
 default_timeout = 30000
 
 [desktop]
@@ -692,10 +693,10 @@ display = ":99"
 novnc_port = 6080
 
 [storage]
-database = "/var/lib/browserrelay/browserrelay.db"
+database = "/var/lib/browser-relay/browserrelay.db"
 
 [security]
-api_key_file = "/etc/browserrelay/api-key"
+api_key_file = "/etc/browser-relay/api-key"
 require_https = true
 max_response_size = 10485760
 ```
@@ -770,25 +771,31 @@ Sensitive request headers, cookies, CSRF tokens and request bodies must not be s
 
 ### Filesystem
 
-Proposed directory layout:
+Directory layout of a deployment:
 
 ```text
-/var/lib/browserrelay/
+/opt/browser-relay/              application (root-owned, read-only to the services)
+├── .venv/                       Python environment
+├── ms-playwright/               Playwright's Chromium
+└── novnc/                       noVNC static files (web/) and websockify (.venv/)
+
+/var/lib/browser-relay/          state (systemd StateDirectory, owned by the service's dynamic user)
 ├── browser-profiles/
 │   ├── rede-expressos/
 │   └── another-service/
-│
 └── browserrelay.db
 
-/etc/browserrelay/
+/etc/browser-relay/
 ├── config.toml
-└── api-key
-
-/var/log/browserrelay/
-└── browserrelay.log
+├── api-key                      root-only, passed to the service with LoadCredential=
+└── vnc.passwd                   root-only, passed to Xvnc with LoadCredential=
 ```
 
-Browser profiles should be treated as sensitive authentication credentials.
+Logs go to the systemd journal (`journalctl -u browser-relay`).
+
+Browser profiles should be treated as sensitive authentication credentials. When backing up `/var/lib/browser-relay`, the browser caches (`.cache/`, `browser-profiles/*/Default/{Cache,Code Cache,GPUCache}`) can be excluded, and the SQLite database should be copied with `sqlite3 .backup` rather than as a live file.
+
+On systemd versions that id-map dynamic users' state directories, the files show as owned by `nobody` outside the service; this is expected.
 
 ---
 
@@ -810,8 +817,8 @@ Recommended deployment:
 
 - API accessible through localhost or a private network.
 - Remote browser accessible through Tailscale.
-- noVNC protected by authentication.
-- Chromium debugging interfaces never exposed externally.
+- VNC listening on localhost only and protected by a password; noVNC (plain HTTP) listening on localhost or a private address only.
+- Chromium debugging interfaces never exposed externally. Playwright controls Chromium over a pipe, so no debugging port is opened.
 
 ### Request restrictions
 
@@ -833,6 +840,12 @@ Each configured session should have an independent browser profile.
 
 Browser profiles must only be accessible to the BrowserRelay service account.
 
+Chromium renders third-party websites, so a browser compromise must not reach the rest of the host:
+
+- Chromium's own sandbox stays enabled (`browser.sandbox = true`, the default; Playwright disables it unless asked). On Ubuntu 23.10 and later, unprivileged user namespaces are restricted by AppArmor, so the sandbox needs the profile in [`deploy/browser-relay-chromium.apparmor`](deploy/browser-relay-chromium.apparmor).
+- The service runs as a systemd dynamic user that can read the application and write only its state directory, and cannot see `/home`.
+- Running it as an ordinary login user (for example as a systemd user service) is discouraged: a browser escape would get that user's files, SSH keys and possibly sudo.
+
 ### Logging
 
 Logs should contain operational information, such as:
@@ -852,35 +865,61 @@ Authentication credentials must never be logged.
 
 BrowserRelay is designed for a single-instance Linux deployment.
 
-The initial target environment is Ubuntu Server.
+It runs on Ubuntu Server 26.04 (x86_64); the units and the AppArmor profile in [`deploy/`](deploy/) are written for it.
 
 ### Process layout
 
-The service uses two independently managed systemd units.
+The service uses three systemd units, all running as dynamic users:
 
-**browserrelay.service**
+**browser-relay.service** runs FastAPI, the BrowserRelay core (session manager, request executor), Playwright and Chromium. Chromium is headed and draws on display `:99`.
 
-Runs:
+**browser-relay-xvnc.service** runs TigerVNC's `Xvnc :99`: the virtual display, with a VNC server on localhost:5900 protected by a password.
 
-- FastAPI.
-- BrowserRelay core.
-- Playwright.
-- Chromium.
-- Session manager.
-- Request executor.
+**browser-relay-novnc.service** runs websockify, which serves noVNC and proxies it to the VNC server, so a human can log in from a web browser.
 
-**browserrelay-desktop.service**
+The BrowserRelay process owns the Chromium lifecycle. The desktop units provide visual access without managing browser instances. The display's X socket is abstract, so the units can keep private `/tmp` directories and still share it. If the display restarts, the browsers on it close; BrowserRelay marks those sessions as `error` and restarts them on the next background health check.
 
-Runs:
+### Installation
 
-- Xvfb.
-- x11vnc.
-- noVNC.
-- websockify.
+As root, from a checkout of this repository:
 
-Both services share the same virtual display.
+```bash
+# 1. System packages: the display, Chromium's shared libraries and basic fonts
+apt-get install --no-install-recommends tigervnc-standalone-server tigervnc-tools \
+    libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcairo2 libgbm1 \
+    libnspr4 libnss3 libpango-1.0-0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+    fonts-liberation fonts-dejavu-core
 
-The BrowserRelay process owns the Chromium lifecycle. The desktop service provides visual access without independently managing browser instances.
+# 2. Application, its Python environment and Playwright's Chromium
+install -d /opt/browser-relay
+rsync -a --exclude .git --exclude .venv ./ /opt/browser-relay/
+cd /opt/browser-relay
+UV_PYTHON_INSTALL_DIR=/opt/browser-relay/.python uv sync --no-dev --python 3.14
+PLAYWRIGHT_BROWSERS_PATH=/opt/browser-relay/ms-playwright .venv/bin/playwright install chromium --no-shell
+
+# 3. noVNC and websockify
+mkdir -p novnc/web
+curl -fsSL https://github.com/novnc/noVNC/archive/refs/tags/v1.6.0.tar.gz | tar -xz -C novnc/web --strip-components=1
+uv venv --python .venv/bin/python novnc/.venv
+uv pip install --python novnc/.venv/bin/python websockify
+
+# 4. Configuration and secrets
+install -d /etc/browser-relay
+install -m 644 deploy/config.example.toml /etc/browser-relay/config.toml   # then edit it
+python3 -c 'import secrets; print(secrets.token_urlsafe(32))' | install -m 600 /dev/stdin /etc/browser-relay/api-key
+echo 'PASSWORD' | tigervncpasswd -f | install -m 600 /dev/stdin /etc/browser-relay/vnc.passwd   # max. 8 characters
+
+# 5. AppArmor profile (Ubuntu) and units
+install -m 644 deploy/browser-relay-chromium.apparmor /etc/apparmor.d/browser-relay-chromium
+apparmor_parser -r /etc/apparmor.d/browser-relay-chromium
+install -m 644 deploy/browser-relay*.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now browser-relay-xvnc browser-relay-novnc browser-relay
+```
+
+The noVNC unit listens on `127.0.0.1:6080`; change the address in `browser-relay-novnc.service` to a private address (for example the Tailscale IP) to reach it from another machine, at `http://<address>:6080/vnc.html`. The API listens on `server.host`/`server.port` from the configuration.
+
+To upgrade, update `/opt/browser-relay` from the checkout (keeping `.venv`, `.python`, `ms-playwright` and `novnc`), run `uv sync` and `playwright install chromium` again as above, and restart `browser-relay`. Sessions that were running are restored.
 
 ### Why systemd?
 
@@ -891,8 +930,9 @@ systemd provides:
 - Restart policies.
 - Journal logging.
 - Service dependencies.
-- Dedicated service users.
+- Dedicated service users (dynamic users with private state directories).
 - Filesystem and process restrictions.
+- Secrets handed to services without making them readable to the service account at rest (`LoadCredential=`).
 
 Docker is not required for the initial deployment.
 
@@ -900,19 +940,18 @@ Docker is not required for the initial deployment.
 
 Tailscale is recommended for accessing the remote desktop and API privately.
 
-The remote desktop should have independent authentication and must not be exposed without access controls.
+The remote desktop should have independent authentication and must not be exposed without access controls. VNC passwords are limited to 8 characters and noVNC is served over plain HTTP, so keep it on a private network.
 
 ---
 
 ## Project Structure
 
-Proposed source layout:
+Source layout:
 
 ```text
-browserrelay/
+browser-relay/
 ├── pyproject.toml
 ├── README.md
-├── LICENSE
 ├── .gitignore
 │
 ├── src/
@@ -920,6 +959,7 @@ browserrelay/
 │       ├── __init__.py
 │       ├── main.py
 │       ├── config.py
+│       ├── errors.py
 │       │
 │       ├── api/
 │       │   ├── __init__.py
@@ -950,13 +990,17 @@ browserrelay/
 │           └── repositories.py
 │
 ├── deploy/
-│   ├── browserrelay.service
-│   ├── browserrelay-desktop.service
+│   ├── browser-relay.service
+│   ├── browser-relay-xvnc.service
+│   ├── browser-relay-novnc.service
+│   ├── browser-relay-chromium.apparmor
 │   └── config.example.toml
 │
 └── tests/
+    ├── conftest.py
     ├── test_sessions.py
     ├── test_requests.py
+    ├── test_validation.py
     └── test_api.py
 ```
 
@@ -972,7 +1016,7 @@ browserrelay/
 - Playwright.
 - FastAPI.
 - SQLite.
-- Xvfb and noVNC for remote browser access.
+- TigerVNC (`Xvnc`) and noVNC for remote browser access (deployment only; development and tests can run headless).
 
 ### Development environment
 
@@ -1067,12 +1111,12 @@ Tests should use controlled local test servers rather than depending on third-pa
 - [x] Initialize Python project.
 - [x] Configure Playwright.
 - [x] Launch persistent Chromium contexts.
-- [ ] Configure Xvfb.
-- [ ] Configure x11vnc and noVNC.
-- [ ] Implement remote browser access.
+- [x] Configure the virtual display (TigerVNC `Xvnc`, replacing Xvfb + x11vnc).
+- [x] Configure noVNC.
+- [x] Implement remote browser access.
 - [x] Verify persistence across restarts.
 
-**Milestone:** A remotely accessible persistent browser.
+**Milestone:** A remotely accessible persistent browser. ✓
 
 ### Phase 2 — Session Management
 
@@ -1104,12 +1148,12 @@ Tests should use controlled local test servers rather than depending on third-pa
 ### Phase 4 — Production Deployment
 
 - [x] Implement systemd units.
-- [ ] Configure service users and permissions.
+- [x] Configure service users and permissions.
 - [ ] Implement structured logging.
-- [ ] Implement browser crash recovery.
+- [x] Implement browser crash recovery.
 - [ ] Configure Tailscale access.
-- [ ] Secure the remote desktop.
-- [ ] Document installation and maintenance.
+- [x] Secure the remote desktop.
+- [x] Document installation and maintenance.
 
 **Milestone:** A self-hosted BrowserRelay deployment.
 

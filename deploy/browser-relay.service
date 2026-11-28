@@ -1,0 +1,42 @@
+# BrowserRelay API + Chromium. See README "Deployment".
+# App in /opt/browser-relay (root-owned, read-only to the service), state in /var/lib/browser-relay
+# (StateDirectory, owned by the dynamic user), config and secrets in /etc/browser-relay.
+[Unit]
+Description=BrowserRelay: authenticated browser sessions for automated HTTP requests
+After=network-online.target browser-relay-xvnc.service
+Wants=network-online.target browser-relay-xvnc.service
+
+[Service]
+Type=simple
+ExecStart=/opt/browser-relay/.venv/bin/browserrelay --config /etc/browser-relay/config.toml
+WorkingDirectory=/opt/browser-relay
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=/var/lib/browser-relay
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/browser-relay/ms-playwright
+# Readable by the service as /run/credentials/browser-relay.service/api-key
+LoadCredential=api-key:/etc/browser-relay/api-key
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+DynamicUser=yes
+# Browser profiles (= website logins) and the SQLite database
+StateDirectory=browser-relay
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=yes
+CapabilityBoundingSet=
+# No RestrictNamespaces=/SystemCallFilter=: Chromium's own sandbox needs user namespaces
+# (on Ubuntu, permitted for its binary by browser-relay-chromium.apparmor).
+
+[Install]
+WantedBy=multi-user.target

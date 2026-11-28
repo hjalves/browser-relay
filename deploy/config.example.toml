@@ -1,4 +1,4 @@
-# BrowserRelay configuration. Default location: /etc/browserrelay/config.toml
+# BrowserRelay configuration. Default location: /etc/browser-relay/config.toml
 
 [server]
 host = "127.0.0.1"
@@ -7,24 +7,27 @@ port = 8080
 [browser]
 engine = "chromium"
 headless = false                      # must be false for humans to authenticate via noVNC
-profile_dir = "/var/lib/browserrelay/browser-profiles"
+profile_dir = "/var/lib/browser-relay/browser-profiles"
 # executable_path = "/usr/bin/chromium"  # use a system Chromium instead of Playwright's
-# args = []                            # extra Chromium command-line flags
-sandbox = true                        # Chromium process sandbox (Playwright disables it by default)
+# Xvnc has no window manager, so --start-maximized has no effect there: size the window explicitly.
+args = ["--window-position=0,0", "--window-size=1600,1000"]
+sandbox = true                        # Chromium process sandbox (on Ubuntu, see browser-relay-chromium.apparmor)
 default_timeout = 30000               # ms, when a request does not specify one
 max_timeout = 120000                  # ms, upper bound for client timeouts
 navigation_timeout = 30000            # ms, loading a session's execution page
 
 [desktop]
 enabled = true
-display = ":99"                       # must match browserrelay-desktop.service
+display = ":99"                       # must match browser-relay-xvnc.service
 novnc_port = 6080
 
 [storage]
-database = "/var/lib/browserrelay/browserrelay.db"
+database = "/var/lib/browser-relay/browserrelay.db"
 
 [security]
-api_key_file = "/etc/browserrelay/api-key"   # or set BROWSERRELAY_API_KEY
+# /etc/browser-relay/api-key, handed over by systemd (LoadCredential= in browser-relay.service).
+# Outside systemd, point this at the key file or set BROWSERRELAY_API_KEY.
+api_key_file = "/run/credentials/browser-relay.service/api-key"
 require_https = true
 allow_private_networks = false
 max_request_size = 1048576

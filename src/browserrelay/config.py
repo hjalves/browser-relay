@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 log = logging.getLogger(__name__)
 
-DEFAULT_CONFIG_PATH = Path("/etc/browserrelay/config.toml")
+DEFAULT_CONFIG_PATH = Path("/etc/browser-relay/config.toml")
 CONFIG_ENV = "BROWSERRELAY_CONFIG"
 API_KEY_ENV = "BROWSERRELAY_API_KEY"
 
@@ -33,7 +33,7 @@ class ServerConfig(_Section):
 class BrowserConfig(_Section):
     engine: Literal["chromium"] = "chromium"
     headless: bool = False
-    profile_dir: Path = Path("/var/lib/browserrelay/browser-profiles")
+    profile_dir: Path = Path("/var/lib/browser-relay/browser-profiles")
     # Use a system Chromium instead of the Playwright-bundled one.
     executable_path: Path | None = None
     args: list[str] = []
@@ -55,11 +55,11 @@ class DesktopConfig(_Section):
 
 
 class StorageConfig(_Section):
-    database: Path = Path("/var/lib/browserrelay/browserrelay.db")
+    database: Path = Path("/var/lib/browser-relay/browserrelay.db")
 
 
 class SecurityConfig(_Section):
-    api_key_file: Path | None = Path("/etc/browserrelay/api-key")
+    api_key_file: Path | None = Path("/etc/browser-relay/api-key")
     require_https: bool = True
     # Allow destinations that resolve to loopback/private/link-local addresses.
     allow_private_networks: bool = False

@@ -1,0 +1,16 @@
+# Install as /etc/apparmor.d/browser-relay-chromium, then: apparmor_parser -r /etc/apparmor.d/browser-relay-chromium
+#
+# Lets Playwright's Chromium create user namespaces for its sandbox, like Ubuntu's own
+# /etc/apparmor.d/chrome. Ubuntu (23.10+) restricts unprivileged user namespaces
+# (kernel.apparmor_restrict_unprivileged_userns = 1) to binaries with a profile; without one,
+# Chromium cannot start with its sandbox enabled.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile browser-relay-chromium /opt/browser-relay/ms-playwright/chromium-*/chrome-linux64/chrome flags=(unconfined) {
+  userns,
+  @{exec_path} mr,
+
+  include if exists <local/browser-relay-chromium>
+}

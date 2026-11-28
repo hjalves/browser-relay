@@ -1,0 +1,32 @@
+# noVNC in the browser, proxied to Xvnc by websockify. Serves plain HTTP: listen on localhost or a
+# private address only (e.g. the Tailscale IP), never on a public interface.
+[Unit]
+Description=BrowserRelay login desktop: noVNC (/vnc.html)
+After=browser-relay-xvnc.service
+Wants=browser-relay-xvnc.service
+
+[Service]
+Type=simple
+ExecStart=/opt/browser-relay/novnc/.venv/bin/websockify \
+    --web /opt/browser-relay/novnc/web 127.0.0.1:6080 127.0.0.1:5900
+Restart=on-failure
+RestartSec=5
+
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
