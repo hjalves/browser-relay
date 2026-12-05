@@ -25,6 +25,9 @@ sandbox = true                        # Chromium process sandbox (on Ubuntu, see
 default_timeout = 30000               # ms, when a request does not specify one
 max_timeout = 120000                  # ms, upper bound for client timeouts
 navigation_timeout = 30000            # ms, loading a session's execution page
+worker_page_max_age = 1800            # seconds; replace the execution page to free the memory
+                                      # the site's scripts accumulate (keeps the login); 0 = never
+close_pages_when_ready = true         # close the login page and restored pages once a session is ready
 
 [desktop]
 enabled = true

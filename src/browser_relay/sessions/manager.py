@@ -207,17 +207,17 @@ class SessionManager:
         try:
             url = resolve_url(health.url, record.origin)
             await self._check_destination(record, url)
-            page = await browser.worker_page(record.origin, record.settings.start_path)
-            result = await browser_fetch(
-                page,
-                url=url,
-                method=health.method,
-                headers={},
-                body=None,
-                timeout_ms=health.timeout or cfg.browser.default_timeout,
-                max_response_size=cfg.security.max_response_size,
-                permitted_origins=record.permitted_origins,
-            )
+            async with browser.use_worker(record.origin, record.settings.start_path) as page:
+                result = await browser_fetch(
+                    page,
+                    url=url,
+                    method=health.method,
+                    headers={},
+                    body=None,
+                    timeout_ms=health.timeout or cfg.browser.default_timeout,
+                    max_response_size=cfg.security.max_response_size,
+                    permitted_origins=record.permitted_origins,
+                )
         except RelayError as exc:
             if browser.closed:
                 return  # the close handler records the failure
@@ -247,6 +247,8 @@ class SessionManager:
         self._set_status(record.id, status, **fields)
         if status is not record.status:
             log.info("session %s: %s -> %s", record.id, record.status, status)
+            if status is SessionState.READY and cfg.browser.close_pages_when_ready:
+                await browser.close_other_pages()
 
     def mark_auth_required(self, session_id: str, reason: str) -> None:
         self._set_status(session_id, SessionState.AUTH_REQUIRED, last_error=reason)

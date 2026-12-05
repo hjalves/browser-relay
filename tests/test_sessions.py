@@ -1,3 +1,5 @@
+import asyncio
+
 from browser_relay.config import Config
 
 from .conftest import Relay, Upstreams, human_visit, run_relay
@@ -196,3 +198,64 @@ async def test_session_isolation(relay: Relay, upstreams: Upstreams) -> None:
     await human_visit(relay, "one", upstreams.main + "/login")
     assert (await relay.client.post("/sessions/one/check")).json()["status"] == "ready"
     assert (await relay.client.post("/sessions/two/check")).json()["status"] == "auth_required"
+
+
+async def test_worker_page_is_replaced(config: Config, upstreams: Upstreams) -> None:
+    config.browser.worker_page_max_age = 1
+    async with run_relay(config) as relay:
+        await _create(relay, upstreams, **PROTECTED)
+        await relay.client.post("/sessions/site/start")
+        await human_visit(relay, "site", upstreams.main + "/login")
+        assert (await relay.client.post("/sessions/site/check")).json()["status"] == "ready"
+        browser = relay.app.state.sessions.browser("site")
+        first = browser.context.pages[0]
+
+        # A request in flight keeps the old page open until it ends...
+        slow = asyncio.create_task(
+            relay.client.post("/sessions/site/requests", json={"url": "/slow?ms=1500"})
+        )
+        await asyncio.sleep(1.1)
+        resp = await relay.client.post("/sessions/site/requests", json={"url": "/protected"})
+        # ...the new page keeps the login...
+        assert resp.json()["status"] == 200
+        assert not first.is_closed()
+        assert len(browser.context.pages) == 2
+
+        assert (await slow).json()["body"] == "slow"
+        # ...and the old page is closed once its last request is done.
+        assert first.is_closed()
+        assert len(browser.context.pages) == 1
+
+        # An unused expired page is closed when it is replaced.
+        second = browser.context.pages[0]
+        await asyncio.sleep(1.1)
+        resp = await relay.client.post("/sessions/site/requests", json={"url": "/protected"})
+        assert resp.json()["status"] == 200
+        assert second.is_closed()
+        assert len(browser.context.pages) == 1
+
+
+async def test_other_pages_close_when_ready(relay: Relay, upstreams: Upstreams) -> None:
+    await _create(relay, upstreams, **PROTECTED)
+    await relay.client.post("/sessions/site/authenticate")
+    browser = relay.app.state.sessions.browser("site")
+    human_page = await browser.context.new_page()  # a tab the human opened
+    await human_page.goto(upstreams.main + "/login")
+    assert len(browser.context.pages) == 3  # with the worker and authentication pages
+
+    assert (await relay.client.post("/sessions/site/check")).json()["status"] == "ready"
+    assert human_page.is_closed()
+    assert len(browser.context.pages) == 1
+    resp = await relay.client.post("/sessions/site/requests", json={"url": "/protected"})
+    assert resp.json()["status"] == 200
+
+
+async def test_pages_kept_when_disabled(config: Config, upstreams: Upstreams) -> None:
+    config.browser.close_pages_when_ready = False
+    async with run_relay(config) as relay:
+        await _create(relay, upstreams, **PROTECTED)
+        await relay.client.post("/sessions/site/authenticate")
+        browser = relay.app.state.sessions.browser("site")
+        await human_visit(relay, "site", upstreams.main + "/login")
+        assert (await relay.client.post("/sessions/site/check")).json()["status"] == "ready"
+        assert len(browser.context.pages) == 2  # the worker and authentication pages

@@ -65,6 +65,11 @@ class BrowserManager:
         context = await self._playwright.chromium.launch_persistent_context(
             str(profile_path), **self._launch_options()
         )
-        browser = SessionBrowser(session_id, context, self._config.navigation_timeout)
+        browser = SessionBrowser(
+            session_id,
+            context,
+            self._config.navigation_timeout,
+            worker_max_age=self._config.worker_page_max_age,
+        )
         context.on("close", lambda _ctx: on_close(browser))
         return browser

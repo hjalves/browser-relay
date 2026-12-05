@@ -72,21 +72,24 @@ class RequestExecutor:
 
             async with self._sessions.acquire(session_id) as (record, browser):
                 try:
-                    page = await browser.worker_page(record.origin, record.settings.start_path)
+                    async with browser.use_worker(
+                        record.origin, record.settings.start_path
+                    ) as page:
+                        result = await browser_fetch(
+                            page,
+                            url=url,
+                            method=request.method,
+                            headers=headers,
+                            body=body,
+                            timeout_ms=timeout,
+                            max_response_size=security.max_response_size,
+                            permitted_origins=record.permitted_origins,
+                        )
                 except RelayError as exc:
+                    # Raised when the session page was redirected off the origin.
                     if exc.code is ErrorCode.AUTH_REQUIRED:
                         self._sessions.mark_auth_required(session_id, exc.message)
                     raise
-                result = await browser_fetch(
-                    page,
-                    url=url,
-                    method=request.method,
-                    headers=headers,
-                    body=body,
-                    timeout_ms=timeout,
-                    max_response_size=security.max_response_size,
-                    permitted_origins=record.permitted_origins,
-                )
             status_code = result.status
             return ExecuteResponse(
                 execution_id=execution_id,

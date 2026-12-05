@@ -46,6 +46,12 @@ class BrowserConfig(_Section):
     max_timeout: int = Field(120_000, ge=100)
     # Timeout (ms) for loading a session's execution page.
     navigation_timeout: int = Field(30_000, ge=100)
+    # Seconds after which a session's execution page is replaced with a fresh one,
+    # releasing the memory the site's scripts accumulate (0 never replaces it).
+    worker_page_max_age: int = Field(1800, ge=0)
+    # Close the other pages (the one a human logged in with, pages restored from
+    # the profile) when a session becomes ready.
+    close_pages_when_ready: bool = True
 
 
 class DesktopConfig(_Section):

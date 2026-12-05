@@ -85,6 +85,8 @@ Authentication is `Authorization: Bearer <API key>`. The index, `/version`, `/do
 | `health_check` | `url`, `method` (`GET`/`HEAD`), `expect_status`, `auth_required_status` (default `[401, 403]`), `timeout`. Defaults to `GET start_path` expecting 200 |
 | `reuse_profile` | Take over the profile left by a session with the same id deleted with `keep_profile=true`; without it, creation fails with `PROFILE_EXISTS` |
 
+Requests run in a page of the site, which keeps running the site's own scripts. A light `start_path` on the origin (a static page, or even a small file) uses much less memory than the site's home page, and a session's execution page is replaced every `browser.worker_page_max_age` seconds (30 minutes by default) to release what it accumulates. Once a session becomes `ready`, its other pages (the one a human logged in with, pages Chromium restored from the profile) are closed (`browser.close_pages_when_ready`).
+
 ### Executing a request
 
 | Property | Description |
@@ -135,7 +137,7 @@ Errors are returned as `{"error": {"code": "...", "message": "..."}}`:
 
 ## Configuration
 
-A TOML file, by default `/etc/browser-relay/config.toml` (or `--config`, or `BROWSER_RELAY_CONFIG`). [`deploy/config.example.toml`](deploy/config.example.toml) documents every option. The sections are `server` (listen address), `browser` (headless, profile directory, Chromium flags and sandbox, timeouts), `desktop` (display), `storage` (SQLite path), `security` (API key file, HTTPS requirement, private-network access, size limits, public health) and `sessions` (restore on startup, health-check interval, concurrency). The API key is read from `security.api_key_file` or `BROWSER_RELAY_API_KEY`.
+A TOML file, by default `/etc/browser-relay/config.toml` (or `--config`, or `BROWSER_RELAY_CONFIG`). [`deploy/config.example.toml`](deploy/config.example.toml) documents every option. The sections are `server` (listen address), `browser` (headless, profile directory, Chromium flags and sandbox, timeouts, page recycling), `desktop` (display), `storage` (SQLite path), `security` (API key file, HTTPS requirement, private-network access, size limits, public health) and `sessions` (restore on startup, health-check interval, concurrency). The API key is read from `security.api_key_file` or `BROWSER_RELAY_API_KEY`.
 
 ## Security
 
