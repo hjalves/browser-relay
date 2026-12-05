@@ -6,7 +6,7 @@ BrowserRelay is a self-hosted service that lets applications make HTTP requests 
 
 It is not a CAPTCHA solver, a scraper or a general HTTP proxy: challenges are completed by a human, requests only go to origins configured for the session, and the browser's normal security rules (same-origin policy, CORS) apply.
 
-> **Status:** early development (v0.1.0). The API may still change.
+> **Status:** early development (v0.1.1). The API may still change.
 
 Built with Python, FastAPI, Playwright and Chromium, SQLite, TigerVNC (`Xvnc`) and noVNC, and runs under systemd.
 
